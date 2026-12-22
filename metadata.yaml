@@ -1,0 +1,7 @@
+name: astrbot_plugin_picfinder
+display_name: 多图源精确识图 (Lens / SauceNAO / IQDB / Bing / 百度 / Yandex)
+desc: 融合 Google Lens、SauceNAO、IQDB/3D、E-Hentai、TraceMoe、AnimeTrace、Ascii2D、Bing、BaiDu、Yandex 多图源并做多指纹核对；浏览器与代理解耦为独立插件，按需自动联动。
+author: Yukari Lily
+version: "2.0.0"
+astrbot_version: ">=4.20"
+repo: https://github.com/Yukari-Lily/Yukari-astrbot-plugin/tree/plugin-picfinder
