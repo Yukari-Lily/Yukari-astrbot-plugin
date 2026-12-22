@@ -1,0 +1,48 @@
+{
+  "proxy": {
+    "type": "string",
+    "description": "浏览器出口：inherit=自动跟随 astrbot_plugin_proxy，direct=直连，或填 http/socks5 URL",
+    "default": "inherit"
+  },
+  "browser_display_mode": {
+    "type": "string",
+    "description": "浏览器显示模式：auto 自动选择（Windows 默认无头，macOS/带桌面 Linux 有头），headless 始终无头，headed 宿主桌面，virtual Linux 私有 Xvfb 虚拟屏幕",
+    "options": ["auto", "headless", "headed", "virtual"],
+    "default": "auto"
+  },
+  "browser_executable_path": {
+    "type": "string",
+    "description": "自定义 Chrome/Chromium/Edge 可执行文件路径（留空自动探测宿主浏览器，找不到自动下载官方 Chrome for Testing Stable）",
+    "default": ""
+  },
+  "browser_persist_profile": {
+    "type": "bool",
+    "description": "持久化保存浏览器资料（Cookie、登录态与缓存）；关闭时使用临时目录",
+    "default": true
+  },
+  "browser_profile_dir": {
+    "type": "string",
+    "description": "自定义浏览器持久化目录；留空时使用插件 data/browser-runtime/profile",
+    "default": ""
+  },
+  "browser_user_agent": {
+    "type": "string",
+    "description": "自定义 User-Agent（留空则无头模式自动剥离 Headless 并匹配真实版本 Client Hints，有头/虚拟屏幕保持原生）",
+    "default": ""
+  },
+  "browser_accept_language": {
+    "type": "string",
+    "description": "浏览器 Accept-Language（留空跟随宿主 LANG，再兜底 ja-JP,ja,en）",
+    "default": ""
+  },
+  "browser_block_webrtc_api": {
+    "type": "bool",
+    "description": "删除页面与跨站 iframe 的 WebRTC JS 接口（默认关闭：保留原生接口并仅禁止非代理 UDP，更接近真实用户）",
+    "default": false
+  },
+  "browser_gpu_compositing": {
+    "type": "bool",
+    "description": "Windows 有头模式是否启用 GPU 合成（默认关闭以避免静止截图卡顿）",
+    "default": false
+  }
+}
