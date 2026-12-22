@@ -18,6 +18,7 @@ import asyncio
 import logging
 import re
 import time
+import weakref
 from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
@@ -428,6 +429,18 @@ def _is_google_goto(url: str) -> bool:
         return False
     return bool(re.match(r"^(?:www\.)?google\.[a-z.]+$", host))
 
+_NO_RESULT_MARKERS = (
+    "完全に一致した画像は見つかりませんでした",
+    "没有与您的搜索相匹配的内容",
+    "未找到完全匹配",
+    "no exact matches",
+    "image not found",
+    "画像が見つかりません",
+    "图片未找到",
+    "検索に使用している画像は、お客様のアカウントに関連付けられていません",
+    "您用于搜索的图片未与您的账号关联",
+)
+
 _CAPTCHA_MARKERS = (
     "unusual traffic",
     "异常流量",
@@ -436,6 +449,17 @@ _CAPTCHA_MARKERS = (
     "recaptcha",
     "sorry/index",
 )
+
+_BROWSER_LOCKS: "weakref.WeakKeyDictionary[object, asyncio.Lock]" = weakref.WeakKeyDictionary()
+
+
+def _browser_lock(browser: object) -> asyncio.Lock:
+    lock = _BROWSER_LOCKS.get(browser)
+    if lock is None:
+        lock = asyncio.Lock()
+        _BROWSER_LOCKS[browser] = lock
+    return lock
+
 
 def _short(exc: BaseException, limit: int = 120) -> str:
     return str(exc).replace("\n", " ")[:limit]
@@ -546,27 +570,31 @@ class LensEngine:
     async def _browser_flow(self, img: ImageInput, limit: int) -> List[Candidate]:
         if self.browser is None:
             raise LensError(self.browser_error or "通用浏览器组件未安装")
-        page_obj = await self.browser.new_page()
-        try:
-            result_url = await self._resolve_result_url(page_obj, img)
-            exact_url = await self._tab_href(page_obj, _UDM_EXACT) or _with_udm(
-                result_url, _UDM_EXACT, self.safe_search
-            )
-            await page_obj.goto(exact_url)
-            await page_obj.wait(2400)
-            await self._dismiss_consent(page_obj)
-            candidates = await self._extract(page_obj, limit, exact=True)
-            if candidates or not self.include_visual:
-                return candidates
+        # 同一群挂两个 bot 时会共享同一个 BrowserManager/Cookie Jar，
+        # 串行化 Lens 上传可避免并发提交互相覆盖临时会话导致 udm=44 报「未与账号关联」。
+        lock = _browser_lock(self.browser)
+        async with lock:
+            page_obj = await self.browser.new_page()
+            try:
+                result_url = await self._resolve_result_url(page_obj, img)
+                exact_url = await self._tab_href(page_obj, _UDM_EXACT) or _with_udm(
+                    result_url, _UDM_EXACT, self.safe_search
+                )
+                await page_obj.goto(exact_url)
+                await page_obj.wait(2400)
+                await self._dismiss_consent(page_obj)
+                candidates = await self._extract(page_obj, limit, exact=True)
+                if candidates or not self.include_visual:
+                    return candidates
 
-            visual_url = await self._tab_href(page_obj, _UDM_VISUAL) or _with_udm(
-                result_url, _UDM_VISUAL, self.safe_search
-            )
-            await page_obj.goto(visual_url)
-            await page_obj.wait(2000)
-            return await self._extract(page_obj, limit, exact=False)
-        finally:
-            await page_obj.close()
+                visual_url = await self._tab_href(page_obj, _UDM_VISUAL) or _with_udm(
+                    result_url, _UDM_VISUAL, self.safe_search
+                )
+                await page_obj.goto(visual_url)
+                await page_obj.wait(2000)
+                return await self._extract(page_obj, limit, exact=False)
+            finally:
+                await page_obj.close()
 
     async def _resolve_result_url(self, page_obj, img: ImageInput) -> str:
         """拿到带 vsrid 的结果地址。
@@ -718,6 +746,8 @@ class LensEngine:
             else:
                 candidates = []
             if candidates or waited >= deadline:
+                break
+            if not items and any(marker in body for marker in _NO_RESULT_MARKERS):
                 break
             await page_obj.wait(800)
             waited += 0.8

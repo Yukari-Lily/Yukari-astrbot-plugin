@@ -240,7 +240,8 @@ class IqdbEngine:
         started = time.monotonic()
         result = EngineResult(engine=self.engine_name)
         try:
-            payload, mime, filename = img.upload_parts(max_bytes=_MAX_UPLOAD_BYTES, max_side=2400)
+            # IQDB internally shrinks uploads to tiny thumbnails; keeping uploads small avoids timeouts.
+            payload, mime, filename = img.upload_parts(max_bytes=1536 * 1024, max_side=1200)
             resp = await self.client.post(
                 self.endpoint,
                 data={"MAX_FILE_SIZE": str(_MAX_UPLOAD_BYTES)},
