@@ -79,6 +79,24 @@ class Response:
         return self.headers.get(name.lower(), default) or default
 
 
+def _normalize_file_spec(spec: Any) -> tuple[Optional[str], bytes, Optional[str]]:
+    """Normalize httpx-style `files` entries (2-tuple, 3-tuple, or raw bytes/str)."""
+    if isinstance(spec, (tuple, list)):
+        if len(spec) == 2:
+            filename, content = spec
+            content_type = None
+        elif len(spec) >= 3:
+            filename, content, content_type = spec[0], spec[1], spec[2]
+        else:
+            raise ValueError(f"Unsupported file tuple length: {len(spec)}")
+    else:
+        filename, content, content_type = None, spec, None
+    data = content if isinstance(content, bytes) else str(content).encode("utf-8")
+    norm_name = None if filename is None else str(filename)
+    norm_type = None if not content_type else str(content_type)
+    return norm_name, data, norm_type
+
+
 class HttpClient:
     """带代理与浏览器指纹的异步 HTTP 客户端。"""
 
@@ -183,13 +201,13 @@ class HttpClient:
                 raise RuntimeError(f"curl_cffi 不支持文件上传: {exc}") from exc
             multipart = CurlMime()
             for field, spec in files.items():
-                filename, content, content_type = spec
-                multipart.addpart(
-                    field,
-                    filename=str(filename),
-                    data=content if isinstance(content, bytes) else str(content).encode(),
-                    content_type=content_type,
-                )
+                filename, content, content_type = _normalize_file_spec(spec)
+                part_kwargs: dict[str, Any] = {"data": content}
+                if filename is not None:
+                    part_kwargs["filename"] = filename
+                if content_type is not None:
+                    part_kwargs["content_type"] = content_type
+                multipart.addpart(field, **part_kwargs)
         try:
             raw = await self._curl.request(
                 method,

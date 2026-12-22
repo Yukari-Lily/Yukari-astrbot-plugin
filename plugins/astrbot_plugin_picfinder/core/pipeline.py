@@ -178,9 +178,9 @@ class Pipeline:
         if self.config.enable_saucenao:
             jobs.append(("SauceNAO", self.saucenao.search(img, 8), 25.0))
         if self.config.enable_iqdb:
-            jobs.append(("IQDB", self.iqdb.search(img, 6), 30.0))
+            jobs.append(("IQDB", self.iqdb.search(img, 6), 25.0))
         if self.config.enable_iqdb_3d:
-            jobs.append(("IQDB 3D", self.iqdb_3d.search(img, 6), 30.0))
+            jobs.append(("IQDB 3D", self.iqdb_3d.search(img, 6), 25.0))
         if self.config.enable_ehentai:
             jobs.append(("EHentai", self.ehentai.search(img, 4), 30.0))
         if self.config.enable_tracemoe:
