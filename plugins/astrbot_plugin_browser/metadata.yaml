@@ -1,0 +1,7 @@
+name: astrbot_plugin_browser
+display_name: 原生 CDP 通用浏览器工具
+desc: 对齐 Yukari-dsh-plugin 的原生 CDP Chromium 核心与 10 个通用 browser_* LLM 工具；自动探测或下载 Chrome for Testing，并可供识图等插件按需共享。
+author: Yukari Lily
+version: "1.0.0"
+astrbot_version: ">=4.20"
+repo: https://github.com/Yukari-Lily/Yukari-astrbot-plugin/tree/plugin-browser

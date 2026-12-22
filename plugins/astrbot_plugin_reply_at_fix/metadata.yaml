@@ -1,0 +1,5 @@
+name: astrbot_plugin_reply_at_fix
+desc: 修复 aiocqhttp 下回复他人消息时自动 @ 被拼入 message_str 导致唤醒词/指令失效的问题，并支持沿用主配置 wake_prefix 在消息任意位置关键词唤醒
+version: v0.3.1
+author: Yukari
+repo: https://github.com/Yukari-Lily/Yukari-astrbot-plugin/tree/plugin-reply-at-fix

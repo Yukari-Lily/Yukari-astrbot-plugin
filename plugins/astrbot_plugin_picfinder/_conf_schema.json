@@ -1,0 +1,77 @@
+{
+  "proxy": {
+    "type": "string",
+    "description": "搜图出口：inherit=自动跟随 astrbot_plugin_proxy，direct=直连，或填 http/socks5 URL",
+    "default": "inherit"
+  },
+  "saucenao_api_key": {
+    "type": "string",
+    "description": "SauceNAO API Key（可选；不填走网页版，容易限流）",
+    "default": ""
+  },
+  "per_engine_results": {
+    "type": "int",
+    "description": "每个引擎最多返回的结果数（1-5）",
+    "default": 2
+  },
+  "batch_timeout": {
+    "type": "int",
+    "description": "发出「发，快发喵」后等第一张图的秒数；之后每张图也重新按这个时间计时",
+    "default": 60
+  },
+  "enable_lens": {
+    "type": "bool",
+    "description": "启用 Google Lens（需配合安装 astrbot_plugin_browser 获得完整前端渲染能力）",
+    "default": true
+  },
+  "enable_saucenao": {
+    "type": "bool",
+    "description": "启用 SauceNAO（二次元/Pixiv 主力）",
+    "default": true
+  },
+  "enable_iqdb": {
+    "type": "bool",
+    "description": "启用 IQDB（二次元/图站兜底，无 CF）",
+    "default": true
+  },
+  "enable_iqdb_3d": {
+    "type": "bool",
+    "description": "启用 IQDB 3D（写实/摄影/Cosplay）",
+    "default": false
+  },
+  "enable_ehentai": {
+    "type": "bool",
+    "description": "启用 E-Hentai（同人本/画集/漫画页；群聊默认关闭以免返回 NSFW 标题）",
+    "default": false
+  },
+  "enable_tracemoe": {
+    "type": "bool",
+    "description": "启用 TraceMoe（动漫截图定位番剧与时间点）",
+    "default": true
+  },
+  "enable_animetrace": {
+    "type": "bool",
+    "description": "启用 AnimeTrace（动漫/游戏角色识别与 AI 绘图检测）",
+    "default": true
+  },
+  "enable_ascii2d": {
+    "type": "bool",
+    "description": "启用 Ascii2D（色调 + 特征检索）",
+    "default": true
+  },
+  "enable_bing": {
+    "type": "bool",
+    "description": "启用 Bing Visual Search（通用网页兜底）",
+    "default": true
+  },
+  "enable_baidu": {
+    "type": "bool",
+    "description": "启用百度识图（中文二传/表情包补位）",
+    "default": true
+  },
+  "enable_yandex": {
+    "type": "bool",
+    "description": "启用 Yandex（收录页 + OCR 文本辅助）",
+    "default": true
+  }
+}

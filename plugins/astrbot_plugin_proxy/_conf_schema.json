@@ -1,0 +1,12 @@
+{
+  "proxy": {
+    "type": "text",
+    "description": "出口配置：填一个 HTTP/SOCKS5 URL，或一条 Clash 节点（ss / trojan）。多个节点仅取第一个",
+    "default": ""
+  },
+  "local_port": {
+    "type": "int",
+    "description": "内置本地混合代理端口（0 表示自动分配空闲端口；固定端口如 10808 便于其他插件或外部工具直接填写 URL）",
+    "default": 0
+  }
+}

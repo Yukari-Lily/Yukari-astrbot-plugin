@@ -1,0 +1,1 @@
+"""AstrBot cnmeme plugin package."""

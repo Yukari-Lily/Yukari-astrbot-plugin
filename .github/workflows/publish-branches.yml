@@ -1,0 +1,62 @@
+name: Test & Publish Plugin Branches
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install websockets pillow pyyaml cryptography curl-cffi httpx
+      - name: Compile all plugin python files
+        run: python -m compileall -q plugins
+      - name: Run plugin unit tests
+        env:
+          PICFINDER_SKIP_DEP_CHECK: "1"
+          BROWSER_SKIP_DEP_CHECK: "1"
+          PROXY_SKIP_DEP_CHECK: "1"
+        run: |
+          python -m unittest discover -s plugins/astrbot_plugin_browser/tests -t plugins/astrbot_plugin_browser
+          python -m unittest discover -s plugins/astrbot_plugin_proxy/tests -t plugins/astrbot_plugin_proxy
+          python -m unittest discover -s plugins/astrbot_plugin_picfinder/tests -t plugins/astrbot_plugin_picfinder
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      max-parallel: 1
+      matrix:
+        include:
+          - dir: astrbot_plugin_browser
+            branch: plugin-browser
+          - dir: astrbot_plugin_proxy
+            branch: plugin-proxy
+          - dir: astrbot_plugin_picfinder
+            branch: plugin-picfinder
+          - dir: astrbot_plugin_qiniu_image
+            branch: plugin-qiniu-image
+          - dir: astrbot_plugin_cnmeme
+            branch: plugin-cnmeme
+          - dir: astrbot_plugin_reply_at_fix
+            branch: plugin-reply-at-fix
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Split and publish ${{ matrix.dir }} -> ${{ matrix.branch }}
+        run: |
+          SPLIT_SHA=$(git subtree split --prefix="plugins/${{ matrix.dir }}")
+          git push --force origin "${SPLIT_SHA}:refs/heads/${{ matrix.branch }}"

@@ -1,0 +1,132 @@
+{
+  "api_key": {
+    "description": "API Key",
+    "hint": "七牛 Modelink 生图密钥；仅使用 Grok 生视频时可留空。",
+    "type": "string",
+    "default": "",
+    "secret": true,
+    "obvious_hint": true
+  },
+  "model": {
+    "description": "图像模型",
+    "hint": "需同时支持文生图和改图。",
+    "type": "string",
+    "default": "openai/gpt-image-2",
+    "options": [
+      "openai/gpt-image-2",
+      "openai/gpt-image-2.5-sunburst",
+      "openai/gpt-image-2.5-flare"
+    ]
+  },
+  "rewrite_provider_ids": {
+    "description": "优化与安全改写模型",
+    "hint": "聊天出图时整理主模型的完整方案，融合适用画风与质量要求；也用于安全改写。每轮按列表顺序尝试模型，失败先切备用，每模型最多3次；正常优化每次最多120秒，安全改写45秒。留空跟随会话，全部失败停止出图。",
+    "type": "list",
+    "default": [],
+    "items": {
+      "type": "string"
+    },
+    "_special": "select_providers"
+  },
+  "quality": {
+    "description": "画质 quality",
+    "hint": "auto 由模型自动决定；更高质量通常耗时更长。",
+    "type": "string",
+    "default": "auto",
+    "options": [
+      "low",
+      "medium",
+      "high",
+      "auto"
+    ]
+  },
+  "size": {
+    "description": "尺寸 size",
+    "hint": "1024x1024=方图；1536x1024=横图；1024x1536=竖图；2048x2048=2K 方图；2048x1152=2K 横图；3840x2160=4K 横图；2160x3840=4K 竖图。",
+    "type": "string",
+    "default": "auto",
+    "options": [
+      "auto",
+      "1024x1024",
+      "1536x1024",
+      "1024x1536",
+      "2048x2048",
+      "2048x1152",
+      "3840x2160",
+      "2160x3840"
+    ]
+  },
+  "moderation": {
+    "description": "审核严格度 moderation",
+    "hint": "low=较宽松；auto=上游默认。公开场景建议 auto。",
+    "type": "string",
+    "default": "low",
+    "options": [
+      "low",
+      "auto"
+    ]
+  },
+  "concurrency": {
+    "description": "最大并发出图数",
+    "hint": "超出后自动排队。",
+    "type": "int",
+    "default": 3
+  },
+  "enable_styles": {
+    "description": "内置风格",
+    "hint": "开启后，方案未确定具体画风时自动匹配相容项，由优化模型融合适用特征；已有具体视觉方案或外部画风时不强套模板。净色为低优先，仅限有依据的至少两名人物。局部改图默认沿用原图。关键词直出不自动选风格。",
+    "type": "bool",
+    "default": true
+  },
+  "style_strength": {
+    "description": "风格强度",
+    "hint": "优化时的风格融合强度：subtle只借用少量特征；normal采用核心语言并删除冲突细节；strong充分使用相容的构图、色彩和材质。聊天出图不再机械追加预设和质量段，用户要求与既定方案优先。",
+    "type": "string",
+    "default": "normal",
+    "options": [
+      "normal",
+      "subtle",
+      "strong"
+    ]
+  },
+  "grok2api_base_url": {
+    "description": "grok2api 服务地址",
+    "hint": "例如 http://127.0.0.1:8000/v1，可省略 /v1。需填写 AstrBot 可访问的地址。留空禁用 Grok 视频与图片兜底；填写后，原模型首次被拒立即让 Grok 使用初始提示词，再尝试第一层改写词（跳过原模型第 1 层重试），均失败或改写不可用时用 Grok 继续第 2～5 层出图。",
+    "type": "string",
+    "default": ""
+  },
+  "grok2api_api_key": {
+    "description": "grok2api API Key",
+    "hint": "自部署 grok2api 的密钥，如 g2a_...；仅在服务已关闭鉴权时可留空。",
+    "type": "string",
+    "default": "",
+    "secret": true
+  },
+  "grok2api_image_model": {
+    "description": "Grok 图像模型",
+    "hint": "图片兜底使用的模型名，默认 grok-imagine-image-2.0；需在上游 grok2api 启用该模型。文生图与带原图改图都用它，不能为空。",
+    "type": "string",
+    "default": "grok-imagine-image-2.0"
+  },
+  "grok2api_concurrency": {
+    "description": "Grok 最大并发任务数",
+    "hint": "图片兜底与视频生成共用的并发上限，必须为正整数；超出后排队。",
+    "type": "int",
+    "default": 2
+  },
+  "grok2api_video_timeout": {
+    "description": "Grok 视频任务超时（秒）",
+    "hint": "创建任务与轮询的总超时，不含排队和下载；默认 600 秒，必须为正整数。超时后不会自动重新创建任务。",
+    "type": "int",
+    "default": 600
+  },
+  "triggers": {
+    "description": "直接出图触发词",
+    "hint": "可选；命中后绕过主聊天模型和正常优化，使用用户原文，只追加图片约束和全局质量底线，不追加内置风格。审核拒绝时仍会安全改写。不要填写 Bot 唤醒词。",
+    "type": "list",
+    "default": [],
+    "items": {
+      "type": "string"
+    }
+  }
+}
