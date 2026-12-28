@@ -130,12 +130,13 @@ def ua_platform_info(
             "architecture": "x86" if plat == "darwin" and arch == "x64" else "arm",
             "bitness": "64",
         }
-    arm = bool(re.search(r"aarch64|arm64", ua, re.I)) or (plat == "linux" and arch == "arm64")
-    linux_ver = (os_platform.release().split("-", 1)[0] or "6.6.0") if plat == "linux" else "6.6.0"
+    # Linux UA strings explicitly report x86_64/aarch64; trust UA over host arch.
+    # Real Chrome on Linux intentionally leaves platformVersion empty in UA-CH.
+    arm = bool(re.search(r"aarch64|arm64", ua, re.I))
     return {
         "navigatorPlatform": "Linux aarch64" if arm else "Linux x86_64",
         "platform": "Linux",
-        "platformVersion": linux_ver,
+        "platformVersion": "",
         "architecture": "arm" if arm else "x86",
         "bitness": "64",
     }

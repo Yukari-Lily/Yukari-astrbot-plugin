@@ -66,7 +66,7 @@ def _require_deps() -> None:
 _require_deps()
 set_logger(logger)
 
-_REGISTER_VERSION = "1.0.0"
+_REGISTER_VERSION = "1.1.0"
 _REPO = "https://github.com/Yukari-Lily/Yukari-astrbot-plugin/tree/plugin-browser"
 _PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 _BROWSER_RUNTIME_HOME = os.path.join(_PLUGIN_DIR, "data")
