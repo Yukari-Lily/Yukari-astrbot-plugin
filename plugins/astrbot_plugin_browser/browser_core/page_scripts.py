@@ -108,8 +108,8 @@ const describe = (el, index) => {
 };
 const resolveTarget = (target) => {
   if (!target) return null;
-  const list = collect();
   if (target.ref) {
+    const list = collect();
     const index = Number.parseInt(String(target.ref).replace(/^e/i, ''), 10);
     if (!Number.isInteger(index) || index < 0 || index >= list.length) return null;
     return list[index];
@@ -122,6 +122,7 @@ const resolveTarget = (target) => {
     }
   }
   if (target.text) {
+    const list = collect();
     const needle = String(target.text).toLowerCase();
     const byText = list.find((el) => textOf(el).toLowerCase().includes(needle));
     if (byText) return byText;
@@ -172,13 +173,24 @@ return {
 
 
 def resolve_expression(target: dict[str, Any]) -> str:
+    """Return a short-lived handle with ``info`` and ``check()`` for pre-press verification."""
     return (
         "(() => {\n"
         + _PRELUDE
-        + f"const el = resolveTarget({json.dumps(target)});\n"
-        + """if (!el) return { found: false };
+        + f"const target = {json.dumps(target)};\n"
+        + """const el = resolveTarget(target);
+if (!el) return null;
 const center = centerOf(el);
-return { found: true, ...describeTarget(el), ...center, disabled: el.disabled === true, value: displayValue(el, typeof el.value === 'string' ? el.value : '', 200) };
+const info = { ...describeTarget(el), ...center, disabled: el.disabled === true, value: displayValue(el, typeof el.value === 'string' ? el.value : '', 200) };
+return {
+  info,
+  check() {
+    if (!el.isConnected || el.ownerDocument !== document || resolveTarget(target) !== el ||
+        !isVisible(el) || el.matches(':disabled') || el.closest('[inert],[aria-disabled="true"]')) return false;
+    const hit = document.elementFromPoint(center.x, center.y);
+    return hit === el || (hit !== null && el.contains(hit));
+  }
+};
 })()"""
     )
 

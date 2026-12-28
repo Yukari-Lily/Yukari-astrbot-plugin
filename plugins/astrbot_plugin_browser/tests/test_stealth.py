@@ -44,6 +44,8 @@ class TestIdentityAndClientHints(unittest.TestCase):
         self.assertEqual(override["platform"], "Linux x86_64")
         meta = override["userAgentMetadata"]
         self.assertEqual(meta["platform"], "Linux")
+        self.assertEqual(meta["platformVersion"], "")
+        self.assertEqual(meta["architecture"], "x86")
         self.assertEqual(meta["fullVersion"], "159.0.8154.59")
         self.assertTrue(any(b["brand"] == "Google Chrome" and b["version"] == "159" for b in meta["brands"]))
         self.assertTrue(
@@ -70,6 +72,17 @@ class TestIdentityAndClientHints(unittest.TestCase):
         self.assertTrue(
             any(b["brand"] == "Microsoft Edge" and b["version"] == "132" for b in override["userAgentMetadata"]["brands"])
         )
+
+    def test_linux_arch_follows_ua_not_host(self):
+        from browser_core.stealth import ua_platform_info
+
+        x86 = ua_platform_info("Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0.0.0", "linux", "arm64")
+        self.assertEqual(x86["navigatorPlatform"], "Linux x86_64")
+        self.assertEqual(x86["architecture"], "x86")
+        self.assertEqual(x86["platformVersion"], "")
+        arm = ua_platform_info("Mozilla/5.0 (X11; Linux aarch64) Chrome/140.0.0.0", "linux", "x64")
+        self.assertEqual(arm["navigatorPlatform"], "Linux aarch64")
+        self.assertEqual(arm["architecture"], "arm")
 
     def test_headed_native_chrome_returns_none(self):
         override = build_user_agent_override(

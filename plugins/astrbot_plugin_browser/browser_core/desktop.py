@@ -86,21 +86,40 @@ def sandbox_decision(
     *,
     uid: Optional[int] = None,
     container: Optional[bool] = None,
+    arguments: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Keep Chromium sandbox enabled on normal hosts; relax only for root/container."""
+    """Keep Chromium sandbox enabled on normal hosts and non-root containers by default."""
     if uid is None:
         uid = os.getuid() if hasattr(os, "getuid") else None
     if container is None:
         container = os.path.exists("/.dockerenv")
     if sandbox is True:
         return {"enabled": True, "reason": "configured", "flag": ""}
-    if sandbox is False:
+    if sandbox is False or any(re.match(r"^--no-sandbox(?:=|$)", str(arg)) for arg in (arguments or ())):
         return {"enabled": False, "reason": "configured", "flag": "--no-sandbox"}
     if uid == 0:
         return {"enabled": False, "reason": "root", "flag": "--no-sandbox"}
     if container:
-        return {"enabled": False, "reason": "container", "flag": "--no-sandbox"}
+        return {"enabled": True, "reason": "container", "flag": ""}
     return {"enabled": True, "reason": "auto", "flag": ""}
+
+
+async def launch_with_sandbox(launch_fn, launch_kwargs: Mapping[str, Any], policy: dict[str, Any]):
+    """Try sandboxed launch first in non-root containers; fall back only on sandbox-unavailable."""
+
+    async def _start(sandbox_policy: dict[str, Any]):
+        args = list(launch_kwargs.get("args") or ())
+        if not sandbox_policy.get("enabled") and sandbox_policy.get("flag"):
+            args = [str(sandbox_policy["flag"]), *args]
+        return await launch_fn(**{**launch_kwargs, "args": args})
+
+    try:
+        return await _start(policy), policy
+    except CdpError as exc:
+        if policy.get("reason") != "container" or getattr(exc, "reason", None) != "sandbox-unavailable":
+            raise
+        fallback = {"enabled": False, "reason": "container", "flag": "--no-sandbox"}
+        return await _start(fallback), fallback
 
 
 def _playwright_full_chromium_candidates() -> list[str]:
@@ -387,6 +406,7 @@ __all__ = [
     "BLOCK_RTC",
     "PageSessions",
     "display_mode",
+    "launch_with_sandbox",
     "resolve_runtime",
     "sandbox_decision",
     "system_chromium",

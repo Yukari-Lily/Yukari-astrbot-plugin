@@ -30,9 +30,10 @@ _NOISE_RE = re.compile(
 class CdpError(RuntimeError):
     """Raised when the browser or a protocol call refuses a request."""
 
-    def __init__(self, message: str, code: Optional[int] = None) -> None:
+    def __init__(self, message: str, code: Optional[int] = None, reason: Optional[str] = None) -> None:
         super().__init__(message)
         self.code = code
+        self.reason = reason
 
 
 async def sleep(ms: float) -> None:
@@ -416,6 +417,17 @@ def _signal_process(proc: Any, virtual: bool, sig: int) -> None:
         pass
 
 
+_SANDBOX_UNAVAILABLE_RE = re.compile(
+    r"No usable sandbox|Failed to move to new namespace|SUID sandbox helper binary was found, but is not configured correctly"
+)
+
+
+def virtual_screen(scale: float = 1.0) -> str:
+    """Match the Xvfb display dimensions to explicit fractional or integer scale factors."""
+    ratio = float(scale) if isinstance(scale, (int, float)) and 0.5 <= float(scale) <= 5.0 else 1.0
+    return f"{round(1920 * ratio)}x{round(1080 * ratio)}x24"
+
+
 async def launch_chromium(
     *,
     executable_path: str,
@@ -424,12 +436,13 @@ async def launch_chromium(
     timeout_ms: float = 30000,
     headed: bool = False,
     virtual: bool = False,
+    virtual_scale: float = 1.0,
     read_endpoint: Optional[Callable[[], Optional[str]]] = None,
 ) -> BrowserProcess:
     """Start Chromium with DevTools enabled and wait for its WebSocket URL."""
     if virtual:
         command = "/usr/bin/xvfb-run"
-        argv = ["--auto-servernum", "--server-args=-screen 0 1920x1080x24", executable_path, *args]
+        argv = ["--auto-servernum", f"--server-args=-screen 0 {virtual_screen(virtual_scale)}", executable_path, *args]
     else:
         command = executable_path
         argv = list(args)
@@ -514,8 +527,10 @@ async def launch_chromium(
     while not endpoint and time.monotonic() < deadline:
         if proc.returncode is not None:
             await asyncio.gather(*pumps, return_exceptions=True)
+            unavailable = bool(_SANDBOX_UNAVAILABLE_RE.search(log_buf))
             raise CdpError(
-                f"browser exited before it became ready (code {proc.returncode}): {_summarize(log_buf)}"
+                f"browser exited before it became ready (code {proc.returncode}): {_summarize(log_buf)}",
+                reason="sandbox-unavailable" if unavailable else None,
             )
         if read_endpoint is not None:
             published = read_endpoint()
@@ -540,4 +555,4 @@ async def launch_chromium(
     )
 
 
-__all__ = ["BrowserProcess", "CdpClient", "CdpError", "launch_chromium", "sleep"]
+__all__ = ["BrowserProcess", "CdpClient", "CdpError", "launch_chromium", "sleep", "virtual_screen"]

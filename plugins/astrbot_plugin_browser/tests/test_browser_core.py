@@ -249,8 +249,14 @@ class TestDesktopAndRuntime(unittest.TestCase):
         self.assertEqual(sandbox_decision(True, uid=0, container=True)["enabled"], True)
         self.assertEqual(sandbox_decision(False, uid=1000, container=False)["flag"], "--no-sandbox")
         self.assertEqual(sandbox_decision("auto", uid=1000, container=False)["enabled"], True)
-        self.assertEqual(sandbox_decision("auto", uid=1000, container=True)["reason"], "container")
+        container = sandbox_decision("auto", uid=1000, container=True)
+        self.assertEqual(container["reason"], "container")
+        self.assertEqual(container["enabled"], True)
         self.assertEqual(sandbox_decision("auto", uid=0, container=False)["reason"], "root")
+        self.assertEqual(
+            sandbox_decision("auto", uid=1000, container=False, arguments=["--no-sandbox"])["reason"],
+            "configured",
+        )
 
     def test_runtime_metadata_and_libraries(self):
         self.assertEqual(chrome_platform("linux", "arm64"), "linux-arm64")

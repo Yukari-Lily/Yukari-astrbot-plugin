@@ -33,7 +33,8 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
 from .cdp import BrowserProcess, CdpClient, CdpError, launch_chromium, sleep
-from .desktop import PageSessions, display_mode, resolve_runtime, sandbox_decision
+from .desktop import PageSessions, display_mode, launch_with_sandbox, resolve_runtime, sandbox_decision
+from .human import click_dwell, pointer_path, wheel_steps
 from .page_scripts import (
     bounds_expression,
     focus_expression,
@@ -56,6 +57,30 @@ from .urls import UrlRejected, blocked_navigation_reason, normalize_url
 
 ADOPT_TIMEOUT_MS = 5000
 SESSION_COOKIES_FILE = "dsh-session-cookies.json"
+# Discard saved session-only cookies older than 14 days so stale snapshots cannot resurrect logged-out sessions.
+SESSION_COOKIES_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
+
+
+def _flag_value(arguments: Any, name: str) -> Optional[str]:
+    if not isinstance(arguments, (list, tuple)):
+        return None
+    prefix = f"--{name}="
+    found: Optional[str] = None
+    for arg in arguments:
+        if isinstance(arg, str) and arg.startswith(prefix):
+            found = arg[len(prefix) :]
+    return found
+
+
+def _explicit_scale(arguments: Any) -> Optional[float]:
+    raw = _flag_value(arguments, "force-device-scale-factor")
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) and 0.5 <= value <= 5.0 else None
 
 
 def _session_cookie_param(cookie: Any) -> Optional[dict[str, Any]]:
@@ -452,9 +477,11 @@ class _TabState:
         self.gesture: Optional[dict[str, Any]] = None
         self.viewport: Optional[tuple[int, int]] = None
         self.upload_dirs: list[str] = []
+        self.pointer: Optional[dict[str, float]] = None
 
-    def send(self, method: str, params: Optional[dict[str, Any]] = None, timeout_ms: float = 60000):
-        return self.client.send(method, params or {}, self.session_id, timeout_ms)
+    def send(self, method: str, params: Optional[dict[str, Any]] = None, timeout_ms: Optional[float] = None):
+        effective_timeout = (3000.0 if method.startswith("Input.") else 60000.0) if timeout_ms is None else timeout_ms
+        return self.client.send(method, params or {}, self.session_id, effective_timeout)
 
     def cleanup_uploads(self) -> None:
         for directory in self.upload_dirs:
@@ -912,6 +939,8 @@ class BrowserManager:
         self._closing_targets: dict[str, float] = {}
         self._mode: Optional[str] = None
         self._launch_lang: Optional[str] = None
+        self._launch_scale: Optional[float] = None
+        self._sandbox: Optional[dict[str, Any]] = None
         self._native_scale: Optional[float] = None
         self._profile_dir: Optional[str] = None
         self._owns_profile: bool = False
@@ -987,7 +1016,8 @@ class BrowserManager:
 
     def _effective_accept_language(self) -> str:
         return (
-            normalize_accept_language(self.config.accept_language)
+            normalize_accept_language(_flag_value(self.config.arguments, "accept-lang"))
+            or normalize_accept_language(self.config.accept_language)
             or normalize_accept_language(self.config.locale)
             or primary_language_tag(self.config.lang)
             or primary_language_tag(os.environ.get("LANG", ""))
@@ -1178,7 +1208,11 @@ class BrowserManager:
 
         adopted = await self._adopt(user_data_dir)
         if adopted is not None:
+            # A live profile already owns the current session, including any logout.
+            if self.persistent_profile:
+                self._discard_cookie_snapshot(user_data_dir)
             self._mode = self.display_mode
+            self._sandbox = {"reason": "adopted"}
             self._process, client = adopted
             self._client = client
             await self._track(client)
@@ -1240,8 +1274,12 @@ class BrowserManager:
             raise BrowserError(
                 "Chromium sandbox cannot start as root; run as an unprivileged user or set sandbox=False"
             )
-        sandbox = sandbox_decision(config.sandbox)
-        extra = [str(arg) for arg in (config.arguments or ()) if isinstance(arg, str)]
+        policy = sandbox_decision(config.sandbox, arguments=config.arguments)
+        extra = [
+            str(arg)
+            for arg in (config.arguments or ())
+            if isinstance(arg, str) and not re.match(r"^--no-sandbox(?:=|$)", arg)
+        ]
         req_mode = config.display_mode
         if req_mode == "auto" and config.headless is not None:
             req_mode = "headless" if config.headless else "headed"
@@ -1251,10 +1289,16 @@ class BrowserManager:
         headed = mode != "headless"
         start_minimized = headed and sys.platform == "win32"
 
+        has_scale_flag = any(re.match(r"^--force-device-scale-factor(?:=|$)", arg) for arg in extra)
+        # Keep native scale aligned with CDP deviceScaleFactor (1.0 default here) so
+        # cross-origin iframe viewports stay 1:1 without coordinate clipping/shift.
+        launch_scale = 1.0 if (mode != "headed" and not has_scale_flag) else None
+
+        # Keep UI language, navigator.languages and HTTP Accept-Language from one source.
+        accept_language = self._effective_accept_language()
         lang = (
-            primary_language_tag(config.lang)
-            or primary_language_tag(config.accept_language)
-            or primary_language_tag(config.locale)
+            primary_language_tag(accept_language)
+            or primary_language_tag(config.lang)
             or primary_language_tag(os.environ.get("LANG", ""))
             or DEFAULT_LANG
         )
@@ -1264,20 +1308,31 @@ class BrowserManager:
         args: list[str] = []
         if not headed and not any(re.match(r"^--headless(?:=|$)", arg) for arg in extra):
             args.append("--headless=new")
+        if launch_scale is not None:
+            args.append(f"--force-device-scale-factor={int(launch_scale) if launch_scale.is_integer() else launch_scale}")
         if not headed:
-            args.extend(("--force-device-scale-factor=1", "--disable-gpu"))
+            args.append("--disable-gpu")
+        # Chrome 140+ disables software WebGL by default; an empty WebGL context is
+        # more conspicuous than software rendering. Keep virtual compositing in software
+        # so scrolling does not stall on CPU OpenGL (SwiftShader / llvmpipe).
+        if mode in ("headless", "virtual") and not any(
+            re.match(r"^--enable-unsafe-swiftshader(?:=|$)", arg) for arg in extra
+        ):
+            args.append("--enable-unsafe-swiftshader")
+        if mode == "virtual" and not any(re.match(r"^--ignore-gpu-blocklist(?:=|$)", arg) for arg in extra):
+            args.append("--ignore-gpu-blocklist")
         if start_minimized:
             args.append("--no-startup-window")
-        if headed and sys.platform == "win32" and not config.gpu_compositing:
+        if headed and (sys.platform == "win32" or mode == "virtual") and not config.gpu_compositing:
             args.append("--disable-gpu-compositing")
         if sys.platform == "win32":
             args.append("--enable-features=FluentOverlayScrollbar,OverlayScrollbar")
         if sys.platform == "linux" and not any(re.match(r"^--password-store(?:=|$)", arg) for arg in extra):
             args.append("--password-store=basic")
+        if not any(re.match(r"^--accept-lang(?:=|$)", arg) for arg in extra):
+            args.append(f"--accept-lang={accept_language}")
         if not any(re.match(r"^--lang(?:=|$)", arg) for arg in extra):
             args.append(f"--lang={lang}")
-        if sandbox["flag"]:
-            args.append(sandbox["flag"])
         args.extend(
             (
                 "--disable-dev-shm-usage",
@@ -1305,14 +1360,20 @@ class BrowserManager:
             )
         )
 
-        launched = await self._launch_fn(
-            executable_path=executable_path,
-            args=args,
-            env=env,
-            headed=headed,
-            virtual=(mode == "virtual"),
-            timeout_ms=config.start_timeout_ms,
-            read_endpoint=lambda: _read_active_port(user_data_dir),
+        virtual_scale = _explicit_scale(extra) or launch_scale or 1.0
+        launched, used_sandbox = await launch_with_sandbox(
+            self._launch_fn,
+            {
+                "executable_path": executable_path,
+                "args": args,
+                "env": env,
+                "headed": headed,
+                "virtual": (mode == "virtual"),
+                "virtual_scale": virtual_scale,
+                "timeout_ms": config.start_timeout_ms,
+                "read_endpoint": lambda: _read_active_port(user_data_dir),
+            },
+            policy,
         )
         try:
             client = await self._connect_fn(launched.endpoint, config.start_timeout_ms)
@@ -1324,8 +1385,11 @@ class BrowserManager:
             raise
 
         self._process = launched
+        self._sandbox = used_sandbox
         self._client = client
         self._mode = mode
+        self._launch_scale = launch_scale
+        self._native_scale = None
         self._register_exit_cleanup()
         if self.persistent_profile:
             await self._restore_session_cookies(client, user_data_dir)
@@ -1372,6 +1436,13 @@ class BrowserManager:
                 return
             if self._sessions is not None:
                 self._sessions.event(method, params)
+            if method == "Page.javascriptDialogOpening" and session_id:
+                # Auto-dismiss JS dialogs in unattended automation so clicks/navigations never deadlock.
+                fut = client.send("Page.handleJavaScriptDialog", {"accept": False}, session_id, 3000)
+                try:
+                    asyncio.get_running_loop().create_task(_swallow(fut))
+                except RuntimeError:
+                    pass
             if method == "Page.frameNavigated":
                 frame = params.get("frame") or {}
                 if not frame.get("parentId"):
@@ -1482,6 +1553,8 @@ class BrowserManager:
         else:
             self._process = None
             self._mode = None
+            self._launch_scale = None
+            self._sandbox = None
             self._tab_urls.clear()
             self._tab_order.clear()
             self._closing_targets.clear()
@@ -1635,27 +1708,31 @@ class BrowserManager:
         tab = _TabState(target_id, session_id, client, external=external)
         self._pages[target_id] = tab
         headed = self._mode != "headless"
-        if headed:
-            if self._native_scale is None:
-                await self._measure_window(tab)
-            else:
-                tab.native_scale = self._native_scale
+        if self._native_scale is not None:
+            tab.native_scale = self._native_scale
+        elif self._launch_scale is not None and not headed:
+            self._native_scale = self._launch_scale
+            tab.native_scale = self._launch_scale
+        elif headed:
+            await self._measure_window(tab)
         if self._mode == "headed":
             await self._park(target_id)
-        await self._device_scale(tab, 1.0, resize=(self.config.viewport_width, self.config.viewport_height))
+        target_scale = tab.native_scale if self._mode != "headed" else 1.0
+        await self._device_scale(tab, target_scale, resize=(self.config.viewport_width, self.config.viewport_height))
+        tab.scale = target_scale
         if self.config.timezone:
             await _swallow(tab.send("Emulation.setTimezoneOverride", {"timezoneId": self.config.timezone}, 5000))
         return tab
 
     async def _measure_window(self, tab: _TabState) -> None:
         try:
-            ratio = await self.evaluate_in(tab, "window.devicePixelRatio")
+            ratio = await self.evaluate_in(tab, "window.devicePixelRatio", timeout_ms=3000)
             if isinstance(ratio, (int, float)) and 0.5 <= ratio <= 5:
                 tab.native_scale = float(ratio)
             else:
-                tab.native_scale = 1.0
+                tab.native_scale = _explicit_scale(self.config.arguments) or self._launch_scale or 1.0
         except Exception:
-            tab.native_scale = 1.0
+            tab.native_scale = _explicit_scale(self.config.arguments) or self._launch_scale or 1.0
         self._native_scale = tab.native_scale
 
     async def _device_scale(
@@ -1675,7 +1752,7 @@ class BrowserManager:
             # Headless Chrome defaults screen.* to 800x600 even for a 1280x900 viewport.
             metrics["screenWidth"] = max(width, 1920)
             metrics["screenHeight"] = max(height, 1080)
-        await tab.send("Emulation.setDeviceMetricsOverride", metrics)
+        await tab.send("Emulation.setDeviceMetricsOverride", metrics, 8000)
         if resize is not None:
             tab.viewport = (width, height)
 
@@ -1786,12 +1863,22 @@ class BrowserManager:
             await self._stop()
 
     async def _check_landing(self, tab: _TabState) -> None:
-        landed = await self.evaluate_in(tab, "location.href")
+        landed: Any = None
+        try:
+            landed = await self.evaluate_in(tab, "location.href", timeout_ms=5000)
+        except Exception:
+            # When the renderer thread is busy loading scripts, fall back to target URL.
+            if self._client is not None and self._client.open:
+                try:
+                    info = await self._client.send("Target.getTargetInfo", {"targetId": tab.target_id}, None, 3000)
+                    landed = (info.get("targetInfo") or {}).get("url")
+                except Exception:
+                    landed = None
         if not isinstance(landed, str):
             raise BrowserError("无法确认导航后的地址")
         refused = blocked_navigation_reason(landed, allow_local_urls=self.config.allow_local_urls)
         if refused is not None:
-            await _swallow(tab.send("Page.navigate", {"url": "about:blank"}))
+            await _swallow(tab.send("Page.navigate", {"url": "about:blank"}, 5000))
             raise BrowserError(f"重定向后的地址被拒绝：{refused}")
         self._tab_urls[tab.target_id] = landed
 
@@ -1833,7 +1920,7 @@ class BrowserManager:
         await self._check_landing(tab)
         return await self.summary(tab, 600)
 
-    async def evaluate_in(self, tab: _TabState, expression: str) -> Any:
+    async def evaluate_in(self, tab: _TabState, expression: str, *, timeout_ms: float = 60000) -> Any:
         result = await tab.send(
             "Runtime.evaluate",
             {
@@ -1842,6 +1929,7 @@ class BrowserManager:
                 "awaitPromise": True,
                 "userGesture": True,
             },
+            timeout_ms,
         )
         details = result.get("exceptionDetails")
         if details:
@@ -1904,30 +1992,75 @@ class BrowserManager:
         return result
 
     async def _click_in(self, tab: _TabState, target: dict[str, Any], *, button: str = "left") -> dict[str, Any]:
-        resolved = await self.evaluate_in(tab, resolve_expression(target))
-        if not isinstance(resolved, dict) or not resolved.get("found"):
-            raise BrowserError(f"no element matched {_describe_target(target)}")
         btn = "right" if button == "right" else "left"
-        point = {"x": resolved["x"], "y": resolved["y"]}
-        await tab.send("Input.dispatchMouseEvent", {"type": "mouseMoved", **point})
+        eval_res = await tab.send(
+            "Runtime.evaluate",
+            {"expression": resolve_expression(target), "returnByValue": False, "userGesture": True},
+            3000,
+        )
+        handle = eval_res.get("result") or {}
+        object_id = handle.get("objectId")
+        if not object_id:
+            raise BrowserError(f"no element matched {_describe_target(target)}")
 
-        async def _dispatch() -> None:
-            event = {**point, "button": btn, "clickCount": 1}
-            await tab.send(
-                "Input.dispatchMouseEvent",
-                {**event, "type": "mousePressed", "buttons": 1 if btn == "left" else 2},
+        async def _call_handle(fn_decl: str) -> Any:
+            resp = await tab.send(
+                "Runtime.callFunctionOn",
+                {"objectId": object_id, "functionDeclaration": fn_decl, "returnByValue": True},
+                2000,
             )
-            await tab.send(
-                "Input.dispatchMouseEvent",
-                {**event, "type": "mouseReleased", "buttons": 0},
-            )
+            return (resp.get("result") or {}).get("value")
 
-        result_tab = await self._gesture(tab, btn == "left", _dispatch)
-        return {
-            "clicked": resolved.get("name") or resolved.get("text") or resolved.get("tag"),
-            "target": _describe_target(target),
-            "page": await self._safe_summary(result_tab, 600),
-        }
+        try:
+            if handle.get("subtype") == "error":
+                raise BrowserError("无法定位点击目标")
+            resolved = await _call_handle("function () { return this.info }")
+            if not isinstance(resolved, dict) or not (
+                isinstance(resolved.get("x"), (int, float))
+                and math.isfinite(resolved["x"])
+                and isinstance(resolved.get("y"), (int, float))
+                and math.isfinite(resolved["y"])
+            ):
+                raise BrowserError("无法定位点击目标")
+            point = {"x": float(resolved["x"]), "y": float(resolved["y"])}
+            width, height = tab.viewport or (self.config.viewport_width, self.config.viewport_height)
+            start = tab.pointer or {
+                "x": width * (0.35 + random.random() * 0.3),
+                "y": height * (0.25 + random.random() * 0.35),
+            }
+            for step in pointer_path(start, point, {"width": width, "height": height}):
+                if step["delay"] > 0:
+                    await sleep(step["delay"])
+                await tab.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": step["x"], "y": step["y"]})
+                tab.pointer = {"x": step["x"], "y": step["y"]}
+            dwell = click_dwell()
+            await sleep(dwell["beforePress"])
+
+            async def _dispatch() -> None:
+                if await _call_handle("function () { return this.check() }") is not True:
+                    raise BrowserError("点击目标已变化、被遮挡或不可用，请重新查看页面")
+                event = {**point, "button": btn, "clickCount": 1}
+                try:
+                    await tab.send(
+                        "Input.dispatchMouseEvent",
+                        {**event, "type": "mousePressed", "buttons": 1 if btn == "left" else 2},
+                    )
+                    tab.pointer = point
+                    await sleep(dwell["hold"])
+                finally:
+                    await tab.send(
+                        "Input.dispatchMouseEvent",
+                        {**event, "type": "mouseReleased", "buttons": 0},
+                    )
+
+            result_tab = await self._gesture(tab, btn == "left", _dispatch)
+            return {
+                "clicked": resolved.get("name") or resolved.get("text") or resolved.get("tag"),
+                "target": _describe_target(target),
+                "page": await self._safe_summary(result_tab, 600),
+            }
+        finally:
+            await _swallow(tab.send("Runtime.releaseObject", {"objectId": object_id}, 1500))
 
     async def _type_in(
         self,
@@ -1985,10 +2118,14 @@ class BrowserManager:
         x = round(width / 2)
         y = round(height / 2)
         await tab.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
-        await tab.send(
-            "Input.dispatchMouseEvent",
-            {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": delta_y},
-        )
+        tab.pointer = {"x": float(x), "y": float(y)}
+        for step in wheel_steps(0, delta_y):
+            if step["delay"] > 0:
+                await sleep(step["delay"])
+            await tab.send(
+                "Input.dispatchMouseEvent",
+                {"type": "mouseWheel", "x": x, "y": y, "deltaX": step["deltaX"], "deltaY": step["deltaY"]},
+            )
         if self.config.settle_ms > 0:
             await sleep(self.config.settle_ms)
         return await self.evaluate_in(tab, scroll_expression())
@@ -2282,6 +2419,8 @@ class BrowserManager:
         self._sessions = None
         self._version_info = {}
         self._mode = None
+        self._launch_scale = None
+        self._sandbox = None
         self._tab_urls.clear()
         self._tab_order.clear()
         self._closing_targets.clear()
@@ -2319,12 +2458,24 @@ class BrowserManager:
                 pass
         self._clear_temp_dirs()
 
+    def _discard_cookie_snapshot(self, user_data_dir: str) -> bool:
+        try:
+            os.unlink(os.path.join(user_data_dir, SESSION_COOKIES_FILE))
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError as exc:
+            _logger().warning(f"browser: 无法清理旧会话 Cookie 快照: {exc}")
+            return False
+
     async def _save_session_cookies(self, client: CdpClient, user_data_dir: str) -> None:
-        """Persist session-only cookies (no expiry) so logins survive restarts."""
+        """Persist session-only cookies (no expiry) as a single-use snapshot."""
+        self._discard_cookie_snapshot(user_data_dir)
         try:
             result = await asyncio.wait_for(client.send("Storage.getCookies", {}, None, 1000), timeout=1.0)
             raw_cookies = result.get("cookies") if isinstance(result, Mapping) else None
             if not isinstance(raw_cookies, list):
+                _logger().warning("browser: 保存会话 Cookie 失败（Storage.getCookies 响应异常）")
                 return
             cookies: list[dict[str, Any]] = []
             for cookie in raw_cookies:
@@ -2342,13 +2493,9 @@ class BrowserManager:
                 param = _session_cookie_param(cookie)
                 if param is not None:
                     cookies.append(param)
-            target = os.path.join(user_data_dir, SESSION_COOKIES_FILE)
             if not cookies:
-                try:
-                    os.unlink(target)
-                except OSError:
-                    pass
                 return
+            target = os.path.join(user_data_dir, SESSION_COOKIES_FILE)
             os.makedirs(user_data_dir, exist_ok=True)
             if os.name != "nt":
                 try:
@@ -2370,30 +2517,64 @@ class BrowserManager:
                     os.unlink(temp)
                 except OSError:
                     pass
-        except Exception:
-            pass
+        except asyncio.TimeoutError:
+            _logger().warning("browser: 保存会话 Cookie 超时（Storage.getCookies timed out）")
+        except Exception as exc:
+            _logger().warning(f"browser: 保存会话 Cookie 失败: {exc}")
 
     async def _restore_session_cookies(self, client: CdpClient, user_data_dir: str) -> None:
-        """Restore previously saved session-only cookies before pages load."""
+        """Consume and restore saved session-only cookies under a shared 5s deadline."""
         target = os.path.join(user_data_dir, SESSION_COOKIES_FILE)
         try:
-            parsed = json.loads(Path(target).read_text(encoding="utf-8"))
-        except Exception:
+            raw_text = Path(target).read_text(encoding="utf-8")
+        except OSError:
             return
-        raw_cookies = parsed.get("cookies") if isinstance(parsed, Mapping) else None
+        # Consume before replay so a crash or later failed save never resurrects a logged-out session.
+        if not self._discard_cookie_snapshot(user_data_dir):
+            return
+        try:
+            parsed = json.loads(raw_text)
+        except ValueError:
+            return
+        if not isinstance(parsed, Mapping) or parsed.get("version") != 1:
+            return
+        saved_at = parsed.get("savedAt")
+        now_ms = int(time.time() * 1000)
+        if (
+            not isinstance(saved_at, (int, float))
+            or not math.isfinite(saved_at)
+            or now_ms - saved_at > SESSION_COOKIES_MAX_AGE_MS
+            or saved_at > now_ms + 60_000
+        ):
+            return
+        raw_cookies = parsed.get("cookies")
         if not isinstance(raw_cookies, list) or not raw_cookies:
             return
         cookies = [param for item in raw_cookies if (param := _session_cookie_param(item)) is not None]
         if not cookies:
             return
-        try:
-            await client.send("Storage.setCookies", {"cookies": cookies}, None, 5000)
-        except Exception:
-            for cookie in cookies:
-                try:
-                    await client.send("Storage.setCookies", {"cookies": [cookie]}, None, 2000)
-                except Exception:
-                    pass
+        # Bisect rejected batches under one deadline instead of N sequential 2s waits.
+        queue: list[list[dict[str, Any]]] = [cookies]
+        deadline = time.monotonic() + 5.0
+        restored = 0
+        idx = 0
+        while idx < len(queue) and idx < 32:
+            remaining_ms = int((deadline - time.monotonic()) * 1000)
+            if remaining_ms <= 0 or not client.open:
+                break
+            batch = queue[idx]
+            idx += 1
+            try:
+                await client.send("Storage.setCookies", {"cookies": batch}, None, remaining_ms)
+                restored += len(batch)
+            except Exception:
+                if len(batch) <= 1:
+                    continue
+                mid = len(batch) // 2
+                queue.append(batch[:mid])
+                queue.append(batch[mid:])
+        if restored < len(cookies):
+            _logger().warning("browser: 部分会话 Cookie 未能恢复")
 
 
 async def _swallow(awaitable: Awaitable[Any]) -> None:
