@@ -10,5 +10,6 @@ AstrBot 插件合集，`main` 推送后自动同步到各独立分支供 WebUI �
 | `astrbot_plugin_qiniu_image` | `https://github.com/Yukari-Lily/Yukari-astrbot-plugin/tree/plugin-qiniu-image` |
 | `astrbot_plugin_cnmeme` | `https://github.com/Yukari-Lily/Yukari-astrbot-plugin/tree/plugin-cnmeme` |
 | `astrbot_plugin_reply_at_fix` | `https://github.com/Yukari-Lily/Yukari-astrbot-plugin/tree/plugin-reply-at-fix` |
+| `astrbot_plugin_catgirl_guard` | `https://github.com/Yukari-Lily/Yukari-astrbot-plugin/tree/plugin-catgirl-guard` |
 
 MIT License（致谢：`Yukari-dsh-plugin`、`PicImageSearch`）。

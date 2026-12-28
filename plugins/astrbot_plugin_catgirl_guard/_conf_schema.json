@@ -1,0 +1,86 @@
+{
+  "enabled": {
+    "description": "启用猫娘护栏插件",
+    "type": "bool",
+    "default": true,
+    "hint": "总开关。关闭后不注入临时锚点、不隐藏也不拦截任何工具。"
+  },
+  "persona_keyword": {
+    "description": "触发语气锚点与工具护栏的人格关键词",
+    "type": "string",
+    "default": "喵喵",
+    "hint": "仅当系统提示词包含该关键词时生效，避免影响非猫娘人格；留空则对所有人格生效。"
+  },
+  "tone_anchor_enabled": {
+    "description": "启用每轮临时语气锚点注入",
+    "type": "bool",
+    "default": true,
+    "hint": "通过 TextPart.mark_as_temp() 在请求末尾附加极短提醒，不写入会话数据库。"
+  },
+  "tone_anchor_text": {
+    "description": "临时语气锚点文本",
+    "type": "string",
+    "default": "[本轮语气锚点·勿复述] 全程软萌小猫娘“喵喵”口吻：1～2句一口气说完（长信息只给核心结论，追问再展开），绝不分段(\\n\\n)、零Markdown、零“我/你”和检索过程词；多用“喵”和“哒”、少用“啦”，别每句把 ᓚᘏᗢ 死放末尾；派完子代理勿 sleep 轮询。",
+    "hint": "建议控制在 120 字以内，简短直接效果最好。"
+  },
+  "hidden_tools": {
+    "description": "对主模型隐藏的工具列表",
+    "type": "list",
+    "items": {
+      "type": "string"
+    },
+    "default": [
+      "wait_agent",
+      "get_group_message_history"
+    ],
+    "hint": "在 OnLLMRequestEvent 中从主模型 req.func_tool 移除，不会影响子代理的 delegable_tools。"
+  },
+  "auto_inject_spawn_config_id": {
+    "description": "spawn_agent 缺省 config_id 自动兜底",
+    "type": "bool",
+    "default": true,
+    "hint": "当主模型调用 spawn_agent 漏填 config_id 时自动填入下方默认 ID，防止生成空壳猫娘子代理。"
+  },
+  "default_spawn_config_id": {
+    "description": "默认子代理 config_id",
+    "type": "string",
+    "default": "7330ff5a-3e14-5a9b-977b-2453e6aa0eed",
+    "hint": "搜索喵喵的 Subagent 配置 ID。"
+  },
+  "block_sleep_polling": {
+    "description": "拦截纯 sleep 空等轮询",
+    "type": "bool",
+    "default": true,
+    "hint": "拦截 python 的纯 time.sleep/asyncio.sleep 以及 shell 的纯 sleep/echo 等子代理轮询，放行带实际请求/处理的短间隔脚本。"
+  },
+  "min_blocked_sleep_sec": {
+    "description": "纯 sleep 拦截阈值（秒）",
+    "type": "int",
+    "default": 3,
+    "hint": "纯 sleep 累计等待秒数达到或超过该值时拦截（非字面量变量也会拦截）。"
+  },
+  "block_public_uploads": {
+    "description": "拦截未授权公网图床上传",
+    "type": "bool",
+    "default": true,
+    "hint": "拦截通过 python/shell 把本地文件上传到下方公网图床/临时文件站的行为（不影响读取这些链接）。"
+  },
+  "blocked_upload_hosts": {
+    "description": "禁止上传的公网图床域名",
+    "type": "list",
+    "items": {
+      "type": "string"
+    },
+    "default": [
+      "catbox.moe",
+      "litter.catbox.moe",
+      "tmpfiles.org",
+      "pomf.lain.la",
+      "pomf2.lain.la",
+      "uguu.se",
+      "0x0.st",
+      "transfer.sh"
+    ],
+    "hint": "仅在检测到上传意图（如 -F/files=/POST/upload）且命中域名（含子域名）时拦截。"
+  }
+}

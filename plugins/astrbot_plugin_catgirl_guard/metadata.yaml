@@ -1,0 +1,7 @@
+name: astrbot_plugin_catgirl_guard
+display_name: 猫娘语气与工具护栏
+desc: 为“喵喵”提供每轮临时语气锚点（不写入长期历史）、对主模型隐藏 wait_agent/get_group_message_history（不影响子代理）、spawn_agent 兜底补 config_id、拦截纯 sleep 轮询等子代理及未授权公网图床上传。
+author: Yukari
+version: 0.1.0
+astrbot_version: ">=4.20"
+repo: https://github.com/Yukari-Lily/Yukari-astrbot-plugin/tree/plugin-catgirl-guard

@@ -31,6 +31,7 @@ jobs:
           python -m unittest discover -s plugins/astrbot_plugin_browser/tests -t plugins/astrbot_plugin_browser
           python -m unittest discover -s plugins/astrbot_plugin_proxy/tests -t plugins/astrbot_plugin_proxy
           python -m unittest discover -s plugins/astrbot_plugin_picfinder/tests -t plugins/astrbot_plugin_picfinder
+          python plugins/astrbot_plugin_catgirl_guard/tests/test_guards.py
 
   publish:
     needs: test
@@ -52,6 +53,8 @@ jobs:
             branch: plugin-cnmeme
           - dir: astrbot_plugin_reply_at_fix
             branch: plugin-reply-at-fix
+          - dir: astrbot_plugin_catgirl_guard
+            branch: plugin-catgirl-guard
     steps:
       - uses: actions/checkout@v4
         with:
