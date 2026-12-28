@@ -2,7 +2,7 @@
 
 专为“喵喵”设计的轻量护栏插件，无需修改 AstrBot 核心源码。通过 `OnLLMRequestEvent`（`priority=-100`）仅作用于命中人格关键词的主模型请求，不影响子代理：
 
-1. **每轮情绪化软萌语气锚点**：通过 `TextPart.mark_as_temp()` 在本轮请求末尾附加情绪起手、口语衔接与短改写对照（不硬卡字数，不写入会话数据库）。
+1. **每轮情绪化软萌语气锚点**：通过 `TextPart.mark_as_temp()` 在本轮请求末尾附加情绪起手、口语衔接与软萌尾音提醒（不含具体对话例子，不硬卡字数，不写入会话数据库）。
 2. **隐藏易误调工具**：默认对主模型移除 `wait_agent` 与 `get_group_message_history`（在 `subagent.apply_subagents` 复制 `delegable_tools` 之后执行，不触碰子代理列表）。
 3. **`spawn_agent` 兜底补 `config_id`**：按请求包裹新实例，漏填时自动补上默认 `config_id`。
 4. **拦截纯 `sleep` 空等轮询**：拦截 `astrbot_execute_python` 的纯 `time.sleep` / `asyncio.sleep` 脚本与 `astrbot_execute_shell` 的纯 `sleep` / `echo`（含 `python -c`）轮询，放行含实际请求或处理的短间隔限速脚本。
