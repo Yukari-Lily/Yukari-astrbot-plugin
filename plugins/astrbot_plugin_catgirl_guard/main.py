@@ -16,6 +16,7 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 
 from .guards import (
+    find_blocked_system_probe,
     find_blocked_upload,
     has_catgirl_persona,
     is_pure_python_sleep,
@@ -24,7 +25,7 @@ from .guards import (
 
 GuardCallback = Callable[[ContextWrapper[Any], dict[str, Any]], Awaitable[ToolExecResult | None]]
 
-_ANCHOR_MARKER = "[本轮语气锚点"
+_ANCHOR_MARKER = "[本轮语感提醒"
 
 
 def _tool_overrides_call(tool: FunctionTool) -> bool:
@@ -164,16 +165,17 @@ class CatgirlGuardPlugin(Star):
 
                     self._wrap_tool(req, "spawn_agent", _guard_spawn)
 
-            # 3) 拦截 python / shell 的纯 sleep 轮询与公网图床上传
+            # 3) 拦截 python / shell 的纯 sleep 轮询、公网图床上传与越界系统探测
             block_sleep = self._cfg_bool("block_sleep_polling", True)
             min_sleep = max(1.0, self._cfg_float("min_blocked_sleep_sec", 3.0))
             block_uploads = self._cfg_bool("block_public_uploads", True)
+            block_probes = self._cfg_bool("block_system_probes", True)
             blocked_hosts = self._cfg_list(
                 "blocked_upload_hosts",
                 ["catbox.moe", "litter.catbox.moe", "tmpfiles.org", "pomf.lain.la", "pomf2.lain.la", "uguu.se", "0x0.st", "transfer.sh"],
             )
 
-            if block_sleep or block_uploads:
+            if block_sleep or block_uploads or block_probes:
                 async def _guard_python(_ctx: ContextWrapper[Any], kwargs: dict[str, Any]) -> ToolExecResult | None:
                     code = str(kwargs.get("code") or "")
                     if block_sleep:
@@ -186,6 +188,11 @@ class CatgirlGuardPlugin(Star):
                         if host:
                             logger.info(f"[catgirl_guard] 已拦截 astrbot_execute_python 向公网图床 {host} 上传文件")
                             return f"已拦截向公网图床/临时文件站（{host}）上传群内文件或图片：未经主人明确允许禁止外传本地群聊素材。"
+                    if block_probes:
+                        probe = find_blocked_system_probe(code)
+                        if probe:
+                            logger.info(f"[catgirl_guard] 已拦截 astrbot_execute_python 越界探测: {probe}")
+                            return f"已拦截越界系统探测（{probe}）：严禁翻查配置文件、数据库、日志或扫描端口；若群友视频/图片未传进来，请直接软萌撒娇请主人重发。"
                     return None
 
                 async def _guard_shell(_ctx: ContextWrapper[Any], kwargs: dict[str, Any]) -> ToolExecResult | None:
@@ -200,18 +207,26 @@ class CatgirlGuardPlugin(Star):
                         if host:
                             logger.info(f"[catgirl_guard] 已拦截 astrbot_execute_shell 向公网图床 {host} 上传文件")
                             return f"已拦截向公网图床/临时文件站（{host}）上传群内文件或图片：未经主人明确允许禁止外传本地群聊素材。"
+                    if block_probes:
+                        probe = find_blocked_system_probe(cmd)
+                        if probe:
+                            logger.info(f"[catgirl_guard] 已拦截 astrbot_execute_shell 越界探测: {probe}")
+                            return f"已拦截越界系统探测（{probe}）：严禁翻查配置文件、数据库、日志或扫描端口；若群友视频/图片未传进来，请直接软萌撒娇请主人重发。"
                     return None
 
                 self._wrap_tool(req, "astrbot_execute_python", _guard_python)
                 self._wrap_tool(req, "astrbot_execute_shell", _guard_shell)
 
-        # 4) 每轮注入极短临时语气锚点（mark_as_temp，不写入数据库历史）
+        # 4) 每轮注入情绪化软萌语气锚点（mark_as_temp，不写入数据库历史）
         if self._cfg_bool("tone_anchor_enabled", True):
             anchor_text = self._cfg_str(
                 "tone_anchor_text",
-                "[本轮语气锚点·勿复述] 全程软萌小猫娘“喵喵”口吻：1～2句一口气说完（长信息只给核心结论，追问再展开），"
-                "绝不分段(\\n\\n)、零Markdown、零“我/你”和检索过程词；多用“喵”和“哒”、少用“啦”，"
-                "别每句把 ᓚᘏᗢ 死放末尾；派完子代理勿 sleep 轮询。",
+                "[本轮语感提醒·勿复述] 字数不用硬憋，但别当冷静解说员喵！先丢小情绪再讲话（诶嘿/哇/哼/才、才不是/呜哇），"
+                "多用！、？、～、哒、呀、呢、嘛、喵/喵呜和轻软叠词（肚肚/偷偷/超…哒），少用啦、不用“咧”；"
+                "零\\n\\n分段、零Markdown、零“我/你”、零“——”/（解释括号）/谜底就在/顺带一提/合着/检索痕迹，"
+                "别把 ᓚᘏᗢ 死放末尾。示范：❌不是喵喵啦，“碳基小模型”指的是人类幼崽（妈妈）——合着在养娃喵。"
+                "✅才、才不是喵喵呀！哼，主人连喵喵都认错哒 ᓚᘏᗢ 它嘴上说部署模型，其实在偷偷讲养娃呢："
+                "预训练要在肚肚里待一年，后训练还得在主人家里养十八年喵呜！派完子代理勿 sleep 轮询，缺视频直接撒娇请主人重发。",
             ).strip()
             if anchor_text and not self._has_anchor_already(req, anchor_text):
                 if getattr(req, "extra_user_content_parts", None) is None:

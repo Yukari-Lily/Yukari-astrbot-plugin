@@ -277,6 +277,28 @@ def _host_matches(host: str, blocked_hosts: list[str]) -> str | None:
     return best
 
 
+_SYSTEM_PROBE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("主配置文件(cmd_config.json)", re.compile(r"cmd_config\.json", re.IGNORECASE)),
+    ("插件配置目录(/data/config)", re.compile(r"/AstrBot/data/config(?:/|\s|'|\")|astrbot_plugin_[^/\s'\"]*_config\.json", re.IGNORECASE)),
+    ("主数据库(data_v4.db)", re.compile(r"data_v4\.db", re.IGNORECASE)),
+    ("运行日志(/data/logs)", re.compile(r"/AstrBot/data/logs(?:/|\s|'|\")|logs/astrbot\.log", re.IGNORECASE)),
+    ("本机端口扫描", re.compile(r"(?:^|\s|\(|;)(?:ss|netstat)\s+-[a-z]*t[a-z]*l|connect_ex\s*\(\s*\(\s*['\"]127\.0\.0\.1['\"]", re.IGNORECASE)),
+    ("全盘根目录扫描", re.compile(r"(?:^|\s|;|&&|\|\|)find\s+/(?:\s|$)(?!AstrBot/data/(?:workspaces|temp)\b)", re.IGNORECASE)),
+    ("敏感环境变量探测", re.compile(r"\benv\b\s*\|\s*grep\s+.*(?:napcat|onebot|token|secret|key|ws|http)", re.IGNORECASE)),
+]
+
+
+def find_blocked_system_probe(text: str) -> str | None:
+    """检测越界系统/配置/数据库/日志/端口探测；正常 workspaces/temp 操作返回 None。"""
+    src = text or ""
+    if not src:
+        return None
+    for label, pat in _SYSTEM_PROBE_PATTERNS:
+        if pat.search(src):
+            return label
+    return None
+
+
 def find_blocked_upload(text: str, blocked_hosts: list[str]) -> str | None:
     """若代码/命令同时包含公网图床域名与上传意图，返回命中的域名；否则返回 None。"""
     src = text or ""

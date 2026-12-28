@@ -12,6 +12,7 @@ PLUGIN_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN_DIR))
 
 from guards import (  # noqa: E402
+    find_blocked_system_probe,
     find_blocked_upload,
     has_catgirl_persona,
     is_pure_python_sleep,
@@ -95,6 +96,29 @@ def test_has_catgirl_persona() -> None:
     assert has_catgirl_persona("你是小猫娘喵喵", "喵喵")
     assert not has_catgirl_persona("你是普通助手", "喵喵")
     assert has_catgirl_persona("任意人格", "")
+
+
+def test_system_probe_detection() -> None:
+    for bad in [
+        "import json; json.load(open('/AstrBot/data/cmd_config.json'))",
+        "ls /AstrBot/data/config/",
+        "import sqlite3; sqlite3.connect('/AstrBot/data/data_v4.db')",
+        "cat /AstrBot/data/logs/astrbot.log",
+        "(ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | head -20",
+        "s.connect_ex(('127.0.0.1', port))",
+        "find / -type f -newermt '2026-12-28 14:40' -size +100k",
+        "env | grep -i -E 'napcat|onebot|ws|http'",
+    ]:
+        assert find_blocked_system_probe(bad) is not None, f"Expected probe block: {bad!r}"
+
+    for ok in [
+        "ls -lt /AstrBot/data/temp/*.mp4",
+        "find /AstrBot/data/workspaces/foo -name '*.jpg'",
+        "python3 -m yt_dlp --no-playlist 'https://b23.tv/abc'",
+        "ffmpeg -y -ss 2 -i a.mp4 -frames:v 1 f.jpg",
+        "import urllib.request; urllib.request.urlopen('https://example.com')",
+    ]:
+        assert find_blocked_system_probe(ok) is None, f"Should allow: {ok!r}"
 
 
 def test_hook_and_wrapper_integration() -> None:
@@ -219,6 +243,12 @@ def test_hook_and_wrapper_integration() -> None:
         ok2 = await tool_set.get_tool("astrbot_execute_shell").call(ctx, command="echo hi")
         assert ok2 == "sh-ok"
 
+        # 越界系统探测拦下
+        blk3 = await tool_set.get_tool("astrbot_execute_python").call(ctx, code="import sqlite3; sqlite3.connect('/AstrBot/data/data_v4.db')")
+        assert "data_v4.db" in blk3
+        blk4 = await tool_set.get_tool("astrbot_execute_shell").call(ctx, command="cat /AstrBot/data/cmd_config.json")
+        assert "cmd_config.json" in blk4
+
         # 非猫娘人格不受影响
         req2 = SimpleNamespace(
             prompt="hi",
@@ -240,5 +270,6 @@ if __name__ == "__main__":
     test_shell_sleep_allows_real_commands_and_short_sleep()
     test_blocked_upload_detection()
     test_has_catgirl_persona()
+    test_system_probe_detection()
     test_hook_and_wrapper_integration()
     print("ALL TESTS PASSED")
